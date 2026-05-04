@@ -1184,7 +1184,6 @@ error_ctrl:
 static int dp_display_panel_ready(struct dp_display_private *dp)
 {
 	int rc = 0;
-	bool skip_op = is_skip_required(&dp->dp_display);
 
 	if (dp->dp_display.is_edp) {
 		rc = dp->power->edp_panel_set_gpio(dp->power, DP_GPIO_EDP_VCC_EN, true);
@@ -1202,9 +1201,9 @@ static int dp_display_panel_ready(struct dp_display_private *dp)
 			}
 			return -ETIMEDOUT;
 		}
-
-		dp->panel->init(dp->panel, skip_op);
 	}
+	if (!dp->dp_display.cont_splash_enabled)
+		dp->panel->init(dp->panel);
 
 	return 0;
 }
@@ -1248,7 +1247,6 @@ static int dp_display_host_ready(struct dp_display_private *dp)
 	dp->ctrl->abort(dp->ctrl, false);
 
 	dp->aux->init(dp->aux, dp->parser->aux_cfg, skip_op);
-
 	dp_display_state_add(DP_STATE_READY);
 	/* log this as it results from user action of cable connection */
 	DP_INFO("[OK]\n");
