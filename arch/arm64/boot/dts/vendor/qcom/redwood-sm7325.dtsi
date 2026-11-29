@@ -707,3 +707,10 @@ And public attribution of xiaomi platforms
 		pinctrl-1 = <&nfc_int_suspend &nfc_enable_suspend>;
 	};
 };
+
+/* Don't hold qrtr_ws for every sensor (SNS client, svc 400) sample from ADSP */
+&glink_adsp {
+	qcom,adsp_qrtr {
+		qcom,non-wake-svc = <400>;
+	};
+};
