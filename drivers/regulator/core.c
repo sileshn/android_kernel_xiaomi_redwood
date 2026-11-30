@@ -861,6 +861,36 @@ static ssize_t regulator_total_uA_show(struct device *dev,
 }
 static DEVICE_ATTR(requested_microamps, 0444, regulator_total_uA_show, NULL);
 
+/*
+ * Per-consumer votes, read from cached software state only (no hardware
+ * access), so it is safe to read at any time. One line per consumer:
+ * <device> <supply> en=<enable_count> min_uV=<..> max_uV=<..> uA=<..>
+ */
+static ssize_t consumers_show(struct device *dev,
+			      struct device_attribute *attr, char *buf)
+{
+	struct regulator_dev *rdev = dev_get_drvdata(dev);
+	struct regulator *regulator;
+	ssize_t len = 0;
+
+	regulator_lock(rdev);
+	list_for_each_entry(regulator, &rdev->consumer_list, list) {
+		len += scnprintf(buf + len, PAGE_SIZE - len,
+			"%s %s en=%u min_uV=%d max_uV=%d uA=%d\n",
+			regulator->dev ? dev_name(regulator->dev) : "(none)",
+			regulator->supply_name ? regulator->supply_name : "(null)",
+			regulator->enable_count,
+			regulator->voltage[PM_SUSPEND_ON].min_uV,
+			regulator->voltage[PM_SUSPEND_ON].max_uV,
+			regulator->uA_load);
+		if (len >= PAGE_SIZE - 1)
+			break;
+	}
+	regulator_unlock(rdev);
+	return len;
+}
+static DEVICE_ATTR_RO(consumers);
+
 static ssize_t num_users_show(struct device *dev, struct device_attribute *attr,
 			      char *buf)
 {
@@ -4839,6 +4869,7 @@ EXPORT_SYMBOL_GPL(regulator_mode_to_status);
 static struct attribute *regulator_dev_attrs[] = {
 	&dev_attr_name.attr,
 	&dev_attr_num_users.attr,
+	&dev_attr_consumers.attr,
 	&dev_attr_type.attr,
 	&dev_attr_microvolts.attr,
 	&dev_attr_microamps.attr,
@@ -4878,6 +4909,7 @@ static umode_t regulator_attr_is_visible(struct kobject *kobj,
 	/* these three are always present */
 	if (attr == &dev_attr_name.attr ||
 	    attr == &dev_attr_num_users.attr ||
+	    attr == &dev_attr_consumers.attr ||
 	    attr == &dev_attr_type.attr)
 		return mode;
 
