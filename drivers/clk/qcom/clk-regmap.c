@@ -9,6 +9,7 @@
 #include <linux/export.h>
 #include <linux/pm_runtime.h>
 
+#include <linux/moduleparam.h>
 #include "clk-regmap.h"
 
 static LIST_HEAD(clk_regmap_list);
@@ -328,3 +329,38 @@ void clk_runtime_put_regmap(struct clk_regmap *rclk)
 		pm_runtime_put_sync(rclk->dev);
 }
 EXPORT_SYMBOL(clk_runtime_put_regmap);
+
+/*
+ * Debug: list prepared regmap clocks that hold a vdd_class vote, read from
+ * cached software state only (no register access). Read via
+ * /sys/module/clk_qcom/parameters/vdd_voters
+ */
+static int vdd_voters_get(char *buf, const struct kernel_param *kp)
+{
+	struct clk_regmap *rclk;
+	int len = 0;
+
+	list_for_each_entry(rclk, &clk_regmap_list, list_node) {
+		struct clk_vdd_class *vc = rclk->vdd_data.vdd_class;
+
+		if (!vc || !clk_hw_is_prepared(&rclk->hw) ||
+		    !rclk->vdd_data.vdd_level)
+			continue;
+
+		len += scnprintf(buf + len, PAGE_SIZE - len,
+				 "%s %s level=%d rate=%lu\n",
+				 vc->class_name ? vc->class_name : "?",
+				 clk_hw_get_name(&rclk->hw),
+				 rclk->vdd_data.vdd_level,
+				 clk_hw_get_rate(&rclk->hw));
+		if (len >= PAGE_SIZE - 1)
+			break;
+	}
+
+	return len;
+}
+
+static const struct kernel_param_ops vdd_voters_ops = {
+	.get = vdd_voters_get,
+};
+module_param_cb(vdd_voters, &vdd_voters_ops, NULL, 0444);
