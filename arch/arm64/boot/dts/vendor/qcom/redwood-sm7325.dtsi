@@ -714,3 +714,13 @@ And public attribution of xiaomi platforms
 		qcom,non-wake-svc = <400>;
 	};
 };
+
+/*
+ * Redwood is UFS-only. The common dtsi enables the eMMC controller, which
+ * never probes; its pending GCC device link blocks GCC sync_state(), so
+ * bootloader-enabled clocks (UFS axi/ice/unipro at 300 MHz) stay held and
+ * keep CX at NOM, preventing CX collapse (AOSD/CXSD) in suspend.
+ */
+&sdhc_1 {
+	status = "disabled";
+};
