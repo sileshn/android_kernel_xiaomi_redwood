@@ -41,11 +41,11 @@ static __nocfi inline void ksu_umount_mnt(const char *mnt, struct path *path, in
 		goto out;
 	}
 #endif
+	path_put(path);  // release caller's ref
 	mm_segment_t old_fs = get_fs();
 	set_fs(KERNEL_DS);
 	err = (int)ksyscall(umount, (char __user *)mnt, flags);
 	set_fs(old_fs);
-	path_put(path);  // release caller's ref
 	goto out;
 out:
 	if (err)
@@ -72,8 +72,8 @@ static inline void try_umount(const char *mnt, int flags)
 
 static inline int ksu_handle_umount(struct cred *new, const struct cred *old)
 {
-	uid_t new_uid = ksu_get_uid_t(new->uid);
-	uid_t old_uid = ksu_get_uid_t(old->uid);
+	uid_t new_uid = reinterpret_as(uid_t, new->uid);
+	uid_t old_uid = reinterpret_as(uid_t, old->uid);
 
 	if (!ksu_kernel_umount_enabled)
 		return 0;
@@ -99,7 +99,7 @@ static inline int ksu_handle_umount(struct cred *new, const struct cred *old)
 	// because some su apps may setuid to untrusted_app but they are in global mount namespace
 	// when we umount for such process, that is a disaster!
 	// also handle case 4 and 5
-	bool is_zygote_child = is_zygote(old);
+	bool is_zygote_child = is_zygote(current_cred());
 	if (!is_zygote_child) {
 		pr_info("handle umount ignore non zygote child: %d\n", current->pid);
 		return 0;

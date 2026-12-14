@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// SPDX-FileCopyrightText: 2026, 2027 \x
 /*
- * Copyright (C) 2026 \xx
- *
  * This file is a downstream extension and NOT affiliated, endorsed by,
  * or maintained by the official KernelSU developers.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
- *
  */
 
 /**
@@ -40,7 +38,7 @@ static __always_inline int ksu_hide_setprocattr_inline(const char *name, void *v
 		return 0;
 
 	// only hook when seccomp is enabled
-	if (!ksu_is_seccomp_enabled())
+	if (!is_seccomp_enabled())
 		return 0;
 
 	// only appuid
@@ -61,19 +59,60 @@ static __always_inline int ksu_hide_setprocattr_inline(const char *name, void *v
 	if (!str || !str[0])
 		return 0;
 
-	// two cachelines
-	char buf[128];
-	size_t len = (size < 128) ? size : 127;
-
-	memcpy(buf, str, len);
-	buf[len] = '\0';
-
-	if (!ksu_should_destroy_context(buf))
+	if (!ksu_should_destroy_context(str, size, true))
 		return 0;
-	
-	pr_info("selinux_hide: setprocattr: destroy: %s\n", buf);
-	str[1] = '1';
 
+	pr_info_ratelimited("selinux_hide: setprocattr: destroy: %.*s\n", size, str);
+	replace_after_second_colon(str, size);
+	return 0;
+}
+
+static __always_inline int ksu_hide_setxattr_inline(const char *name, const void *value, size_t size)
+{
+	if (unlikely(!ksu_selinux_hide_enabled))
+		return 0;
+
+	// only hook when seccomp is enabled
+	if (!is_seccomp_enabled())
+		return 0;
+
+	// only appuid
+	if (current_uid().val < 10000)
+		return 0;
+
+	if (!size)
+		return 0;
+
+	if (!name)
+		return 0;
+
+//	pr_info("%s: name: %s value: %s sz: %u \n", __func__, name, (char *)value, size);
+	constexpr char c[] = "security.selinux";
+	if (!!memcmp_inline(name, c, sizeof(c)))
+		return 0;
+
+	char *str = (char *)value;
+	if (!str || !str[0])
+		return 0;
+
+	if (!ksu_should_destroy_context(str, size, true))
+		return 0;
+
+// this is wrong, this just fucks up ratelimit, rethink later, also better to catch in userspace
+#if 0 // LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0) && defined(CONFIG_AUDIT)
+	for (int i = 0; i < 16; i++) {
+		struct audit_buffer *ab = audit_log_start(audit_context(), GFP_ATOMIC, AUDIT_SELINUX_ERR);
+		if (!i) {
+			audit_log_format(ab, "op=setxattr invalid_context=");
+			audit_log_n_untrustedstring(ab, str, size);
+		} else
+			audit_log_format(ab, "");
+		audit_log_end(ab);
+	}
+#endif
+	// destroy
+	pr_info_ratelimited("selinux_hide: inode_setxattr: destroy: %.*s\n", size, str);
+	replace_after_second_colon(str, size);
 	return 0;
 }
 
@@ -84,7 +123,7 @@ static __nocfi ssize_t ksu_selinux_transaction_write(struct file *file, const ch
 	if (unlikely(!ksu_selinux_hide_enabled))
 		goto skip_destroy;
 
-	if (!ksu_is_seccomp_enabled())
+	if (!is_seccomp_enabled())
 		goto skip_destroy;
 
 	if (current_uid().val < 10000)
@@ -100,11 +139,17 @@ static __nocfi ssize_t ksu_selinux_transaction_write(struct file *file, const ch
 	char kbuf[128];
 	size_t len = (size < 128) ? size : 127;
 
+	__builtin_prefetch(buf);
 	if (!!copy_from_user(kbuf, buf, len))
 		goto skip_destroy;
 
-	kbuf[len] = '\0';
-	if (ksu_should_destroy_context(kbuf)) {
+	kbuf[len] = 0;
+	if (ino == SEL_CONTEXT && ksu_should_destroy_context(kbuf, len, true)) {
+		pr_info_ratelimited("selinux_hide: selinux_transaction_write: destroy: %s \n", kbuf);
+		buf = (const char __user *)current->mm->start_stack;
+	}
+
+	if (ino == SEL_ACCESS && ksu_should_destroy_context(kbuf, len, false)) {
 		pr_info("selinux_hide: selinux_transaction_write: destroy: %s \n", kbuf);
 		buf = (const char __user *)current->mm->start_stack;
 	}
@@ -125,8 +170,14 @@ static __nocfi ssize_t ksu_selinux_transaction_write(struct file *file, const ch
 	if (sscanf(ar->data, "%x %x %x %x %u %x", &avd_allowed, &ff, &avd_auditallow, &avd_auditdeny, &avd_seqno, &avd_flags) != 6)
 		return ret;
 
+	if (IS_ENABLED(CONFIG_KSU_DEBUG))
+		pr_info("ar->data: before: %s \n", ar->data);
+
 	avd_seqno = 1; // simple_transaction_set()
 	ar->size = scnprintf(ar->data, SIMPLE_TRANSACTION_LIMIT, "%x %x %x %x %u %x", avd_allowed, ff, avd_auditallow, avd_auditdeny, avd_seqno, avd_flags);
+
+	if (IS_ENABLED(CONFIG_KSU_DEBUG))
+		pr_info("ar->data: after: %s \n", ar->data);
 
 	return ret;
 
@@ -219,7 +270,7 @@ static __nocfi int ksu_sel_open_handle_status(struct inode *inode, struct file *
 	if (unlikely(!ksu_selinux_hide_enabled))
 		goto orig_page;
 
-	if (!ksu_is_seccomp_enabled())
+	if (!is_seccomp_enabled())
 		goto orig_page;
 
 	if (current_uid().val < 10000)
@@ -280,28 +331,15 @@ static int ksu_selinux_hide_init_thread(void *data)
 {
 	set_user_nice(current, 19); // low prio
 
-wait_start:
-	// in input hook got turned off means we have ksud!
-	if (!*(volatile bool *)&ksu_input_hook)
-		goto init_hooks;
+	while (READ_ONCE(ksu_vfs_read_hook))
+		msleep(1000);
 
-	msleep(5000);
-
-	goto wait_start;
-
-init_hooks:; // apply_kernelsu_rules_fn
-	const char *ksu_domain_args[] = { KERNEL_SU_DOMAIN, NULL };
-	ksu_add_shit_to_list(KSU_SEPOLICY_CMD_TYPE, ksu_domain_args);
-
-	const char *ksu_file_args[] = { KERNEL_SU_FILE, NULL };
-	ksu_add_shit_to_list(KSU_SEPOLICY_CMD_TYPE, ksu_file_args);
-
-	const char *init_adb_args[] = { "init", "adb_data_file", NULL };
-	ksu_add_shit_to_list(KSU_SEPOLICY_CMD_NORMAL_PERM, init_adb_args);
+	ksu_add_shit_to_list(KSU_SEPOLICY_CMD_TYPE, string_array(KERNEL_SU_DOMAIN));
+	ksu_add_shit_to_list(KSU_SEPOLICY_CMD_TYPE, string_array(KERNEL_SU_FILE));
+	ksu_add_shit_to_list(KSU_SEPOLICY_CMD_NORMAL_PERM, string_array("init", "adb_data_file"));
 
 	// we move this to a module instead
-	// const char *adbroot_args[] = { "adbroot", NULL };
-	// ksu_add_shit_to_list(KSU_SEPOLICY_CMD_TYPE, adbroot_args);
+	// ksu_add_shit_to_list(KSU_SEPOLICY_CMD_TYPE, string_array("adbroot"));
 
 	int tries = 0;
 try_again:
@@ -316,8 +354,12 @@ try_again:
 	goto try_again;
 
 page_ok:
+#if defined(KSU_HAS_ARM64_SELINUX_HIDE)
+	init_arm64_selinux_hide();
+#else
 	ksu_init_hook_sel_handle_status_ops_open();
 	ksu_init_hook_transaction_ops_write();
+#endif
 
 	// selinux_setprocattr hook init is on lsm.
 	

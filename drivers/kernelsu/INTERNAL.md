@@ -4,7 +4,12 @@
 ### C-style
 - GNU23, but written in a way compatible to GNU17/GNU11 compilers.
 - pointer-heavy. assumes little endian on everything.
-- metaprogramming is actually happening: compile-time overloading/reflection/contracts, RAII-like cleanup, template-like type trickery
+- metaprogramming is actually happening, e.g:
+  - function overloading
+  - reflection
+  - contracts / assertions
+  - RAII-like cleanup
+  - template-like type trickery
 - compat and backports are also done through that metaprogramming (mostly redefinitions)
 - heavy use of compiler attributes / builtins, this is intended.
 - minimum is GCC 4.9 / Clang 9
@@ -53,18 +58,13 @@
 - after all we just need file pointer
 - however if theres syscall table hook, we hook it on there instead
 - we also use this for "second stage apply" instead of execve_ksud
-#### bprm LSM
-- defferent hooks for different kernels
-- think of this as "after sys_execve"
-- lockless argv pullouts for sulog
-- might be used for something later
 
 ### selinux_hide
 - we have a thin implementation downstream
 - no kallsyms reliance, we hunt file operations instead, we try to keep this if possible.
 
 ### safe mode
-- the implementation accepts 3x VOLUME_UP or 3x VOLUME_DOWN to trigger safemode
+- same as official 3x VOLUME_UP (fastbootd) or 3x VOLUME_DOWN (safemode)
 - we have a dedicated input handler for this
 - this will be disabled once ksud runs on_post_fs_data / ksu_is_safe_mode
 - if theres no ksud to call it, it will disable itself 30s after init.rc load

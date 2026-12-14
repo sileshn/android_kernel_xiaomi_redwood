@@ -1,7 +1,7 @@
 # NOTE: unity build. single unit.
 
 obj-$(CONFIG_KSU) := kernelsu.o
-kernelsu-y := ksu.o
+kernelsu-objs += ksu.o
 
 CFLAGS_ksu.o += -I$(srctree)/security/selinux -I$(srctree)/security/selinux/include
 CFLAGS_ksu.o += -I$(objtree)/security/selinux
@@ -13,7 +13,7 @@ $(info -- KDIR: $(KDIR))
 $(info -- MDIR: $(MDIR))
 
 # KSU VERSION
-KSU_VERSION := 33405
+KSU_VERSION := 33757
 KSU_VERSION_TAG := v3.4.2
 
 ccflags-y += -DKSU_VERSION=$(KSU_VERSION)
@@ -44,10 +44,6 @@ CFLAGS_ksu.o += -DKSU_PACKAGE_NAME=\"$(KSU_PACKAGE_NAME)\"
 CFLAGS_ksu.o += -DEXPECTED_SIZE=$(KSU_EXPECTED_SIZE)
 CFLAGS_ksu.o += -DEXPECTED_HASH=\"$(KSU_EXPECTED_HASH)\"
 
-ifeq ($(shell grep -q " current_sid(void)" $(srctree)/security/selinux/include/objsec.h; echo $$?),0)
-CFLAGS_ksu.o += -DKSU_COMPAT_HAS_CURRENT_SID
-endif
-
 ifeq ($(shell grep -q "struct selinux_state " $(srctree)/security/selinux/include/security.h; echo $$?),0)
 CFLAGS_ksu.o += -DKSU_COMPAT_HAS_SELINUX_STATE
 endif
@@ -56,6 +52,11 @@ endif
 ifeq ($(shell grep -q "^int iterate_dir" $(srctree)/fs/readdir.c 2>/dev/null; echo $$?),0)
 $(info -- KernelSU/compat: iterate_dir found!)
 CFLAGS_ksu.o += -DKSU_HAS_ITERATE_DIR
+endif
+
+# Only skip wrapping ->iterate when the kernel no longer has it
+ifneq ($(shell grep -q "\*iterate[^_]" $(srctree)/include/linux/fs.h; echo $$?),0)
+CFLAGS_ksu.o += -DKSU_NO_FOP_ITERATE
 endif
 
 ifeq ($(shell grep -q "struct type_datum \*\*type_val_to_struct;" $(srctree)/security/selinux/ss/policydb.h; echo $$?),0)
@@ -86,8 +87,7 @@ CFLAGS_ksu.o += -DKSU_HAS_FOP_READ_ITER
 endif
 
 CFLAGS_ksu.o += $(call cc-option, -Wno-declaration-after-statement)
-CFLAGS_ksu.o += $(call cc-option, -Wno-implicit-function-declaration)
-CFLAGS_ksu.o += $(call cc-option, -Wno-missing-prototypes)
+# CFLAGS_ksu.o += $(call cc-option, -Wno-missing-prototypes)
 CFLAGS_ksu.o += $(call cc-option, -Wno-strict-prototypes)
 CFLAGS_ksu.o += $(call cc-option, -Wno-int-conversion)
 CFLAGS_ksu.o += $(call cc-option, -Wno-int-to-pointer-cast)
@@ -100,6 +100,7 @@ CFLAGS_ksu.o += $(call cc-option, -Wno-macro-redefined)
 CFLAGS_ksu.o += $(call cc-option, -Wno-incompatible-pointer-types-discards-qualifiers)
 CFLAGS_ksu.o += $(call cc-option, -Wno-discarded-qualifiers)
 CFLAGS_ksu.o += $(call cc-option, -Wno-deprecated-octal-literals)
+CFLAGS_ksu.o += $(call cc-option, -Wno-constant-logical-operand)
 
 # dont be too strict
 CFLAGS_REMOVE_ksu.o += -Werror
@@ -124,6 +125,14 @@ CFLAGS_ksu.o += $(call cc-option, -std=gnu17)
 CFLAGS_ksu.o += $(call cc-option, -std=gnu23)
 CFLAGS_ksu.o += $(call cc-option, -std=gnu2y)
 
+# none of the code here uses it, however, this breaks compilation
+# on 3.x kernels as some headers still expose 'extern inline'
+ifeq ($(CONFIG_KSU_HEURISTIC_IN_TREE_BUILD),y)
+	ifeq ($(shell [ "$(VERSION)" -lt 4 ] && echo $$?),0)
+	CFLAGS_ksu.o += $(call cc-option, -fgnu89-inline)
+	endif
+endif
+
 #ifeq ($(shell $(CC) -v 2>&1 | grep -q 'clang'; echo $$?),0)
 # $(info -- KernelSU/CC: clang!)
 #endif
@@ -141,7 +150,7 @@ endif
 # you can get optimized codegen especially around atomics.
 # hint: decode your own /proc/cpuinfo and check it here https://github.com/llvm/llvm-project/blob/main/llvm/lib/TargetParser/Host.cpp
 # comment it out and put your cpu / arch here
-CFLAGS_ksu.o += -mcpu=cortex-a78 -mtune=cortex-a78
+# CFLAGS_ksu.o += -mcpu=cortex-a76 -mtune=cortex-a76
 
 ifneq ($(CONFIG_KSU_DEBUG),y)
 # strip, remove tracing / profiling
@@ -161,6 +170,7 @@ CFLAGS_REMOVE_ksu.o += -enable-trivial-auto-var-init-zero-knowing-it-will-be-rem
 # if cflags can be macro'd, this will be called 'TRUST_ME'
 CFLAGS_ksu.o += -fno-stack-protector -fno-stack-check
 CFLAGS_REMOVE_ksu.o += -fsanitize=shadow-call-stack
+CFLAGS_REMOVE_ksu.o += -fno-conserve-stack
 endif # CONFIG_KSU_DEBUG
 
 # Native fallback targets matching the traditional out-of-tree build method
@@ -168,5 +178,15 @@ all:
 	$(MAKE) -C $(KDIR) M=$(MDIR) modules
 clean:
 	$(MAKE) -C $(KDIR) M=$(MDIR) clean
+
+## For susfs stuff ##
+ifeq ($(shell test -e $(srctree)/fs/susfs.c; echo $$?),0)
+$(eval SUSFS_VERSION=$(shell cat $(srctree)/include/linux/susfs.h | grep -E '^#define SUSFS_VERSION' | cut -d' ' -f3 | sed 's/"//g'))
+$(info )
+$(info -- SUSFS_VERSION: $(SUSFS_VERSION))
+else
+$(info -- You have not integrated susfs in your kernel yet.)
+$(info -- Read: https://gitlab.com/simonpunk/susfs4ksu)
+endif
 
 # Keep a new line here!! Because someone may append config

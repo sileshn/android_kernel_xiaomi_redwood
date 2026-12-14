@@ -96,6 +96,11 @@ int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user 
 		case CMD_SUSFS_ADD_SUS_PATH_LOOP:
 			susfs_add_sus_path_loop(arg);
 			return 0;
+#ifdef CMD_SUSFS_SET_SUS_PATH_UID_FILTER
+		case CMD_SUSFS_SET_SUS_PATH_UID_FILTER:
+			susfs_set_sus_path_uid_filter(arg);
+			return 0;
+#endif // #ifdef CMD_SUSFS_SET_SUS_PATH_UID_FILTER
 #endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
 		case CMD_SUSFS_HIDE_SUS_MNTS_FOR_NON_SU_PROCS:
@@ -180,13 +185,6 @@ int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user 
 			ksu_close_fd(fd);
 		}
 
-		return 0;
-	}
-
-#define KSU_GET_LKM_VARIANT 20000
-	if (magic2 == KSU_GET_LKM_VARIANT && is_manager()) {
-		static const char variant[] = "xxKSU";
-		copy_to_user(arg4, variant, sizeof(variant));
 		return 0;
 	}
 

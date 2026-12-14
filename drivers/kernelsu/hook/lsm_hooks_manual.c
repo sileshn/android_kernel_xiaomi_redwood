@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// SPDX-FileCopyrightText: 2026, 2027 \x
 /*
- * Copyright (C) 2026 \xx
- *
  * This file is a downstream extension and NOT affiliated, endorsed by,
  * or maintained by the official KernelSU developers.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
- *
  */
-
 int ksu_inode_rename(struct inode *old_inode, struct dentry *old_dentry,
 			    struct inode *new_inode, struct dentry *new_dentry)
 {
@@ -29,9 +26,6 @@ int ksu_task_fix_setuid(struct cred *new, const struct cred *old, int flags)
 
 int ksu_bprm_check(struct linux_binprm *bprm)
 {
-#ifdef CONFIG_KSU_FEATURE_SULOG
-	ksu_sulog_emit_bprm((const char *)bprm->filename);
-#endif
 	return 0;
 }
 
@@ -50,10 +44,18 @@ int ksu_file_permission(struct file *file, int mask)
 	return 0;
 }
 
-// NOTE: 3-args only. arg1 not used on some kernels.
 int ksu_hide_setprocattr(const char *name, void *value, size_t size)
 {
 	ksu_hide_setprocattr_inline(name, value, size);
+	return 0;
+}
+
+// NOTE: 4-args only. other args unused.
+static bool lsm_setxattr_hook __read_mostly = true;
+int ksu_hide_inode_setxattr(struct dentry *dentry, const char *name, void *value, size_t *size, int *flags)
+{
+	if (lsm_setxattr_hook)
+		ksu_hide_setxattr_inline(name, value, *size);
 	return 0;
 }
 
@@ -61,3 +63,12 @@ static void __init ksu_lsm_hook_init(void)
 {
 	pr_info("%s: Automated LSM hooking disabled. Make sure manual security hooks are implemented!\n", __func__);
 }
+
+static void ksu_decide_inode_setxattr(bool sh_hooked)
+{
+	if (!sh_hooked)
+		return;
+	lsm_setxattr_hook = false;
+	pr_info("LSM: security_inode_setxattr unhooked!\n");
+}
+

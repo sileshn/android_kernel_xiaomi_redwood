@@ -12,6 +12,7 @@ extern int avc_ss_reset(struct selinux_avc *avc, u32 seqno);
 // reset avc cache table, otherwise the new rules will not take effect if already denied
 static void reset_avc_cache(u32 seqno)
 {
+	extern void selnl_notify_policyload(u32 seqno);
 #if ((!defined(KSU_COMPAT_USE_SELINUX_STATE)) || LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0))
 	avc_ss_reset(seqno);
 	selnl_notify_policyload(seqno);
@@ -31,15 +32,24 @@ static void reset_avc_cache(u32 seqno)
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
 
 #if defined(KSU_COMPAT_USE_SELINUX_STATE)
-static struct policydb *get_policydb(void) { return &selinux_state.ss->policydb; }
-static rwlock_t *get_policy_rwlock(void) { return &selinux_state.ss->policy_rwlock; }
+static struct policydb *get_policydb(void)
+{
+	return &selinux_state.ss->policydb;
+}
+static rwlock_t *get_policy_rwlock(void)
+{
+	return &selinux_state.ss->policy_rwlock;
+}
 static u32 get_latest_granting_inc(void)
 {
 	selinux_state.ss->latest_granting++;
 	return selinux_state.ss->latest_granting;
 }
 #else /* ! KSU_COMPAT_USE_SELINUX_STATE */
-static struct policydb *get_policydb(void) { return &policydb; }
+static struct policydb *get_policydb(void)
+{
+	return &policydb;
+}
 static rwlock_t *get_policy_rwlock(void)
 {
 	extern rwlock_t policy_rwlock __weak;
@@ -161,6 +171,9 @@ static int apply_kernelsu_rules_fn(void *ptr)
 	// Allow all binder transactions
 	ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "binder", ALL);
 
+	// Let logd get root process attr
+	ksu_allow(db, "logd", KERNEL_SU_DOMAIN, "process", "getattr");
+
 	// Allow system server kill su process
 	ksu_allow(db, "system_server", KERNEL_SU_DOMAIN, "process", "getpgid");
 	ksu_allow(db, "system_server", KERNEL_SU_DOMAIN, "process", "sigkill");
@@ -230,8 +243,8 @@ out_unlock:
 	goto out_flush;
 
 do_stop_machine:
-	pr_info("%s: type: stop_machine()\n", __func__);
-	stop_machine(apply_kernelsu_rules_fn, (void *)db, NULL);
+	pr_info("%s: type: pause_machine()\n", __func__);
+	pause_machine(apply_kernelsu_rules_fn, (void *)db);
 
 out_flush:
 	smp_mb();
@@ -723,7 +736,7 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 	goto out_done;
 
 do_stop_machine:
-	ret = stop_machine(handle_sepolicy_fn, (void *)&ctx, NULL);
+	ret = pause_machine(handle_sepolicy_fn, (void *)&ctx);
 
 out_done:
 	if (ret)

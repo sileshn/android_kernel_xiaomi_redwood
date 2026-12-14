@@ -132,22 +132,8 @@ static __always_inline bool check_v2_signature(char *path, unsigned expected_siz
 
 	int i;
 
-	struct path kpath;
-	if (kern_path(path, 0, &kpath))
+	if (!is_file_unlocked(path))
 		return false;
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0) 
-	if (inode_is_locked(kpath.dentry->d_inode))
-#else
-	if (mutex_is_locked(&kpath.dentry->d_inode->i_mutex))
-#endif
-	{
-		pr_info("%s: inode is locked for %s\n", __func__, path);
-		path_put(&kpath);
-		return false;
-	}
-
-	path_put(&kpath);
 
 	struct file *fp = ksu_filp_open_nonotify(path, O_RDONLY | O_NOATIME);
 	if (IS_ERR(fp)) {
@@ -337,22 +323,6 @@ bool is_manager_apk(char *path)
 
 	// rifsxd/KernelSU-Next
 	if (check_v2_signature(path, 0x3e6, "79e590113c4c4c0c222978e413a5faa801666957b1212a328e46c00c69821bf7"))
-		return true;
-
-	// RapliVx/KernelSU
-	if (check_v2_signature(path, 0x384, "a9462b8b98ea1ca7901b0cbdcebfaa35f0aa95e51b01d66e6b6d2c81b97746d8"))
-		return true;
-
-	// Baka-SU/BakaSU
-	if (check_v2_signature(path, 0x377, "d3469712b6214462764a1d8d3e5cbe1d6819a0b629791b9f4101867821f1df64"))
-		return true;
-        
-    // LyraVoid/FinaSU
-	if (check_v2_signature(path, 0x2cc, "2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458"))
-		return true;
-		
-	// samakshkambxj/OriginSU
-	if (check_v2_signature(path, 0x51c, "d91ed440459ff575f9bbdb0b294f8d679b1591a37538aafcf1d0073da5dbe968"))
 		return true;
 
 	return false;

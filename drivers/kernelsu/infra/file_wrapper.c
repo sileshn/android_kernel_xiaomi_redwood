@@ -80,6 +80,14 @@ static int ksu_wrapper_iopoll(struct kiocb *kiocb, bool spin) {
 }
 #endif
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 6, 0) && !defined(KSU_NO_FOP_ITERATE) && (LINUX_VERSION_CODE > KERNEL_VERSION(3, 11, 0) || defined(KSU_HAS_ITERATE_DIR))
+static int ksu_wrapper_iterate (struct file *fp, struct dir_context *dc) {
+	struct ksu_file_wrapper* data = fp->private_data;
+	struct file* orig = data->orig;
+	return orig->f_op->iterate(orig, dc);
+}
+#endif 
+
 // int (*readdir) (struct file *, void *, filldir_t);
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 11, 0) && !defined(KSU_HAS_ITERATE_DIR)
 static int ksu_wrapper_readdir(struct file *fp, void *ptr, filldir_t filler) {
@@ -349,6 +357,9 @@ static struct ksu_file_wrapper* ksu_create_file_wrapper(struct file* fp) {
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)
 	p->ops.iopoll = fp->f_op->iopoll ? ksu_wrapper_iopoll : NULL;
 #endif
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 6, 0) && !defined(KSU_NO_FOP_ITERATE) && (LINUX_VERSION_CODE > KERNEL_VERSION(3, 11, 0) || defined(KSU_HAS_ITERATE_DIR))
+	p->ops.iterate = fp->f_op->iterate ? ksu_wrapper_iterate : NULL;
+#endif
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 11, 0) && !defined(KSU_HAS_ITERATE_DIR)
 	p->ops.readdir = fp->f_op->readdir ? ksu_wrapper_readdir : NULL;
 #endif
@@ -459,7 +470,7 @@ static void test_selinux_blob_size(void)
 static struct inode_security_struct *ksu_selinux_inode(const struct inode *inode)
 {
 	if (unlikely(!inode->i_security))
-		return NULL;
+		return nullptr;
 
 	if (use_default_offset)
 		return inode->i_security + selinux_blob_sizes.lbs_inode;

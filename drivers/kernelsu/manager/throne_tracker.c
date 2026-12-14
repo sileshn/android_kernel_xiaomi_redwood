@@ -2,6 +2,22 @@ static DEFINE_MUTEX(throne_tracker_mutex);
 
 uid_t ksu_manager_appid = KSU_INVALID_APPID;
 
+void ksu_set_manager_appid(uid_t appid)
+{
+	bool changed;
+
+	mutex_lock(&ksu_uid_policy_mutex);
+	changed = ksu_manager_appid != appid;
+	if (changed) {
+		WRITE_ONCE(ksu_manager_appid, appid);
+		ksu_uid_policy_changed();
+	}
+	mutex_unlock(&ksu_uid_policy_mutex);
+
+	if (changed)
+		ksu_uid_policy_notify();
+}
+
 #define DATA_PATH_LEN 384 // 384 is enough for /data/app/<package>/base.apk
 
 static char cached_manager_apk_path[DATA_PATH_LEN];
@@ -15,15 +31,8 @@ static char cached_manager_apk_path[DATA_PATH_LEN];
 #define is_kowsu_apk(tgt) extra_manager_apk(tgt, "com.kowx712.supermanager")
 #define is_midorisu_apk(tgt) extra_manager_apk(tgt, "com.midori.supermanager")
 #define is_ksun_apk(tgt) extra_manager_apk(tgt, "com.rifsxd.ksunext")
-#define is_bksu_apk(tgt) extra_manager_apk(tgt, "com.resukisu.resukisu")
-#define is_mambosu_apk(tgt) extra_manager_apk(tgt, "com.rapli.mambosu")
-#define is_fin_asu_apk(tgt) extra_manager_apk(tgt, "me.yuki.fina")
-#define is_originsu_apk(tgt) extra_manager_apk(tgt, "com.originsu.manager")
 #define test_extra_pkgs(tgt) \
-        (is_kowsu_apk(tgt) || is_midorisu_apk(tgt) || \
-        is_ksun_apk(tgt) || is_bksu_apk(tgt) || \
-        is_mambosu_apk(tgt) || is_fin_asu_apk(tgt) || \
-        is_originsu_apk(tgt))
+	(is_kowsu_apk(tgt) || is_midorisu_apk(tgt) || is_ksun_apk(tgt))
 
 #define SYSTEM_PACKAGES_LIST_PATH "/data/system/packages.list"
 
@@ -249,6 +258,17 @@ static bool is_uid_exist(uid_t uid, char *package, void *data)
 	return exist;
 }
 
+static bool is_appid_installed(uid_t appid, struct list_head *list)
+{
+	struct uid_data *np;
+
+	list_for_each_entry (np, list, list) {
+		if (np->uid % PER_USER_RANGE == appid)
+			return true;
+	}
+	return false;
+}
+
 static void throne_tracker_fn(bool prune_only)
 {
 	struct file *fp = filp_open(SYSTEM_PACKAGES_LIST_PATH, O_RDONLY, 0);
@@ -326,6 +346,8 @@ static void throne_tracker_fn(bool prune_only)
 
 	if (manager_package_uid == KSU_INVALID_APPID) {
 		cached_manager_apk_path[0] = 0;
+		if (ksu_is_manager_appid_valid() && is_appid_installed(ksu_get_manager_appid(), &uid_list))
+			goto prune;
 		if (ksu_is_manager_appid_valid()) {
 			pr_info("manager is uninstalled, invalidate it!\n");
 			ksu_invalidate_manager_uid();
@@ -334,6 +356,9 @@ static void throne_tracker_fn(bool prune_only)
 	} else {
 		if (!ksu_is_manager_appid_valid()) {
 			need_rescan = true;
+		} else if (np->uid != ksu_get_manager_appid() && is_appid_installed(ksu_get_manager_appid(), &uid_list)) {
+			// switched on purpose (ksu toolkit), keep it while the app stays installed
+			pr_info("manager overridden, skip!\n");
 		} else if (unlikely(np->uid != ksu_get_manager_appid())) {
 			// this should not happen in normal android system
 			pr_info("manager uid changed, invalidate it!\n");
@@ -376,17 +401,17 @@ out:
 	}	
 }
 
-static int throne_tracker_thread(void *data)
+static __always_inline int throne_tracker_routine(void *data)
 {
 	// now de-void it here
 	bool prune_only = (bool)data;
 
 	pr_info("throne_tracker: pid: %d started\n", current->pid);
 
-	guarded_mutex_lock(&throne_tracker_mutex);
+	mutex_lock_guard(&throne_tracker_mutex);
 
 test_tmp:
-	if (!is_file_existing("/data/system/packages.list.tmp"))
+	if (!is_path_existing("/data/system/packages.list.tmp"))
 		goto test_list;
 
 	if (IS_ENABLED(CONFIG_KSU_DEBUG))
@@ -417,6 +442,13 @@ start_tt:
 	return 0;
 }
 
+static int throne_tracker_thread(void *data)
+{
+	scoped_with_init_fs()
+		return throne_tracker_routine(data);
+	return 0;
+}
+
 void track_throne(bool prune_only)
 {
 #ifndef CONFIG_KSU_THRONE_TRACKER_ALWAYS_THREADED
@@ -424,9 +456,8 @@ void track_throne(bool prune_only)
 	goto *label;
 
 first_run:
-	mutex_lock(&throne_tracker_mutex);
-	throne_tracker_fn(prune_only);
-	mutex_unlock(&throne_tracker_mutex);
+	mutex_lock_scope(&throne_tracker_mutex)
+		throne_tracker_fn(prune_only);
 
 	label = &&threaded;
 	return;
